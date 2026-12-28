@@ -225,11 +225,18 @@ export class RoombaPlatform implements DynamicPlatformPlugin {
             platformName: string,
             accessories: Record<string, unknown>[],
           ) => Promise<void>;
+          publishExternalAccessories?: (
+            pluginName: string,
+            accessories: Record<string, unknown>[],
+          ) => Promise<void>;
         };
       }
     ).matter;
 
-    if (enableMatter && matterApi?.registerPlatformAccessories) {
+    if (
+      enableMatter &&
+      (matterApi?.publishExternalAccessories || matterApi?.registerPlatformAccessories)
+    ) {
       const matterAccessoriesToRegister: Record<string, unknown>[] = [];
       const matterInstances: RoombaMatterAccessory[] = [];
 
@@ -259,14 +266,24 @@ export class RoombaPlatform implements DynamicPlatformPlugin {
       }
 
       if (matterAccessoriesToRegister.length > 0) {
-        await matterApi.registerPlatformAccessories(
-          PLUGIN_NAME,
-          PLATFORM_NAME,
-          matterAccessoriesToRegister,
-        );
-        this.log.info(
-          `Registered ${matterAccessoriesToRegister.length} Roomba Matter accessory(ies).`,
-        );
+        if (matterApi.publishExternalAccessories) {
+          await matterApi.publishExternalAccessories(
+            PLUGIN_NAME,
+            matterAccessoriesToRegister,
+          );
+          this.log.info(
+            `Published ${matterAccessoriesToRegister.length} Roomba Matter accessory(ies) as external.`,
+          );
+        } else if (matterApi.registerPlatformAccessories) {
+          await matterApi.registerPlatformAccessories(
+            PLUGIN_NAME,
+            PLATFORM_NAME,
+            matterAccessoriesToRegister,
+          );
+          this.log.info(
+            `Registered ${matterAccessoriesToRegister.length} Roomba Matter accessory(ies).`,
+          );
+        }
 
         for (const instance of matterInstances) {
           instance.start();
