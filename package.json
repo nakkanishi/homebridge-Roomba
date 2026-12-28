@@ -2,14 +2,14 @@
   "name": "homebridge-roomba-pro",
   "displayName": "Roomba Pro",
   "type": "module",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "A reliable Homebridge plugin for controlling supported iRobot Roomba robot vacuums in Apple Home.",
   "author": "Jagger Hannah",
   "license": "Apache-2.0",
   "homepage": "https://github.com/richierockskool/homebridge-Roomba#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/richierockskool/homebridge-Roomba.git"
+    "url": "git+https://github.com/richierockskool/homebridge-Roomba.git"
   },
   "bugs": {
     "url": "https://github.com/richierockskool/homebridge-Roomba/issues"
@@ -26,7 +26,7 @@
   ],
   "main": "dist/index.js",
   "engines": {
-    "node": "^22.10.0 || ^24.0.0",
+    "node": "^22.10.0 || ^24.0.0 || ^26.0.0",
     "homebridge": "^1.8.0 || ^2.0.0"
   },
   "scripts": {
@@ -39,8 +39,7 @@
     "@aws-crypto/sha256-js": "^5.2.0",
     "@smithy/protocol-http": "^5.6.2",
     "@smithy/signature-v4": "^5.7.3",
-    "aws-iot-device-sdk-v2": "^1.28.0",
-    "homebridge-lib": "^8.1.4"
+    "aws-iot-device-sdk-v2": "^1.28.3"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
