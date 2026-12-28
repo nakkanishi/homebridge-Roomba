@@ -250,6 +250,8 @@ export class RoombaPlatform implements DynamicPlatformPlugin {
           robot.blid,
         );
 
+        await controller.connect();
+
         const matterAccessory = new RoombaMatterAccessory(
           this.api,
           this.log,
@@ -261,8 +263,6 @@ export class RoombaPlatform implements DynamicPlatformPlugin {
 
         matterAccessoriesToRegister.push(matterAccessory.toAccessory());
         matterInstances.push(matterAccessory);
-
-        await controller.connect();
       }
 
       if (matterAccessoriesToRegister.length > 0) {

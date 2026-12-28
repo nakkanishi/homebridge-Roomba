@@ -23,7 +23,25 @@ const RVC_STATE = {
   DOCKED: 66,          // 0x42
 } as const;
 
+const SELECT_AREAS_STATUS = {
+  SUCCESS: 0,
+  UNSUPPORTED_AREA: 1,
+} as const;
+
 const MATTER_REPUBLISH_INTERVAL = 5 * 60_000;
+
+interface MatterAreaStruct {
+  areaId: number;
+  mapId: null;
+  areaInfo: {
+    locationInfo: {
+      locationName: string;
+      floorNumber: null;
+      areaType: null;
+    };
+    landmarkInfo: null;
+  };
+}
 
 interface MatterApiLike {
   uuid?: {
@@ -44,6 +62,9 @@ export class RoombaMatterAccessory {
   public readonly displayName: string;
 
   private readonly matterApi: MatterApiLike | undefined;
+  private readonly areaIdToRoomId = new Map<number, string>();
+  private readonly supportedAreas: MatterAreaStruct[] = [];
+  private selectedAreas: number[] = [];
   private cachedState: RoombaState | undefined;
   private republishTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -60,9 +81,118 @@ export class RoombaMatterAccessory {
       this.matterApi?.uuid?.generate(`homebridge-roomba-pro-matter-${robotBlid}`) ??
       `homebridge-roomba-pro-matter-${robotBlid}`;
     this.displayName = displayName;
+
+    this.initializeRooms();
+  }
+
+  private initializeRooms(): void {
+    const rooms = this.controller.getRooms();
+    const usedAreaIds = new Set<number>();
+    let fallbackId = 1;
+
+    for (const room of rooms) {
+      let areaId = Number.parseInt(room.id, 10);
+      if (Number.isNaN(areaId) || areaId < 0 || usedAreaIds.has(areaId)) {
+        while (usedAreaIds.has(fallbackId)) {
+          fallbackId += 1;
+        }
+        areaId = fallbackId;
+      }
+
+      usedAreaIds.add(areaId);
+      this.areaIdToRoomId.set(areaId, room.id);
+
+      this.supportedAreas.push({
+        areaId,
+        mapId: null,
+        areaInfo: {
+          locationInfo: {
+            locationName: room.name,
+            floorNumber: null,
+            areaType: null,
+          },
+          landmarkInfo: null,
+        },
+      });
+    }
   }
 
   public toAccessory(): Record<string, unknown> {
+    const clusters: Record<string, unknown> = {
+      powerSource: {
+        status: 0,
+        order: 0,
+        description: 'Battery',
+        batPercentRemaining: 200,
+        batChargeLevel: 0,
+        batReplaceability: 1,
+      },
+      rvcRunMode: {
+        supportedModes: [
+          { label: 'Idle', mode: RVC_RUN_MODE.IDLE, modeTags: [{ value: 16384 }] },
+          { label: 'Cleaning', mode: RVC_RUN_MODE.CLEANING, modeTags: [{ value: 16385 }] },
+        ],
+        currentMode: RVC_RUN_MODE.IDLE,
+      },
+      rvcCleanMode: {
+        supportedModes: [
+          { label: 'Vacuum', mode: 0, modeTags: [{ value: 16385 }] },
+          { label: 'Vacuum & Mop', mode: 1, modeTags: [{ value: 16385 }, { value: 16386 }] },
+        ],
+        currentMode: 0,
+      },
+      rvcOperationalState: {
+        operationalStateList: [
+          { operationalStateId: RVC_STATE.STOPPED },
+          { operationalStateId: RVC_STATE.RUNNING },
+          { operationalStateId: RVC_STATE.PAUSED },
+          { operationalStateId: RVC_STATE.ERROR },
+          { operationalStateId: RVC_STATE.SEEKING_CHARGER },
+          { operationalStateId: RVC_STATE.CHARGING },
+          { operationalStateId: RVC_STATE.DOCKED },
+        ],
+        operationalState: RVC_STATE.DOCKED,
+      },
+    };
+
+    const handlers: Record<string, unknown> = {
+      rvcRunMode: {
+        changeToMode: async (request: { newMode?: number }) => {
+          await this.handleChangeRunMode(request);
+        },
+      },
+      rvcCleanMode: {
+        changeToMode: async () => {
+          // Mode switch acknowledged
+        },
+      },
+      rvcOperationalState: {
+        pause: async () => {
+          await this.controller.stopCleaning();
+        },
+        resume: async () => {
+          await this.startCleaningForSelectedAreas();
+        },
+        goHome: async () => {
+          await this.controller.returnToDock();
+        },
+      },
+    };
+
+    if (this.supportedAreas.length > 0) {
+      clusters.serviceArea = {
+        supportedAreas: this.supportedAreas,
+        selectedAreas: [],
+        currentArea: null,
+      };
+
+      handlers.serviceArea = {
+        selectAreas: async (request: { newAreas?: number[] }) => {
+          return this.handleSelectAreas(request);
+        },
+      };
+    }
+
     return {
       UUID: this.UUID,
       displayName: this.displayName,
@@ -76,65 +206,8 @@ export class RoombaMatterAccessory {
         blid: this.robotBlid,
         sku: this.sku,
       },
-      clusters: {
-        powerSource: {
-          status: 0,
-          order: 0,
-          description: 'Battery',
-          batPercentRemaining: 200,
-          batChargeLevel: 0,
-          batReplaceability: 1,
-        },
-        rvcRunMode: {
-          supportedModes: [
-            { label: 'Idle', mode: RVC_RUN_MODE.IDLE, modeTags: [{ value: 16384 }] },
-            { label: 'Cleaning', mode: RVC_RUN_MODE.CLEANING, modeTags: [{ value: 16385 }] },
-          ],
-          currentMode: RVC_RUN_MODE.IDLE,
-        },
-        rvcCleanMode: {
-          supportedModes: [
-            { label: 'Vacuum', mode: 0, modeTags: [{ value: 16385 }] },
-            { label: 'Vacuum & Mop', mode: 1, modeTags: [{ value: 16385 }, { value: 16386 }] },
-          ],
-          currentMode: 0,
-        },
-        rvcOperationalState: {
-          operationalStateList: [
-            { operationalStateId: RVC_STATE.STOPPED },
-            { operationalStateId: RVC_STATE.RUNNING },
-            { operationalStateId: RVC_STATE.PAUSED },
-            { operationalStateId: RVC_STATE.ERROR },
-            { operationalStateId: RVC_STATE.SEEKING_CHARGER },
-            { operationalStateId: RVC_STATE.CHARGING },
-            { operationalStateId: RVC_STATE.DOCKED },
-          ],
-          operationalState: RVC_STATE.DOCKED,
-        },
-      },
-      handlers: {
-        rvcRunMode: {
-          changeToMode: async (request: { newMode?: number }) => {
-            await this.handleChangeRunMode(request);
-          },
-        },
-        rvcCleanMode: {
-          changeToMode: async () => {
-            // Mode switch acknowledged
-          },
-        },
-        rvcOperationalState: {
-          pause: async () => {
-            await this.controller.stopCleaning();
-          },
-          resume: async () => {
-            await this.controller.startCleaning();
-          },
-          goHome: async () => {
-            await this.controller.returnToDock();
-          },
-        },
-      },
+      clusters,
+      handlers,
     };
   }
 
@@ -152,9 +225,62 @@ export class RoombaMatterAccessory {
     this.republishTimer.unref?.();
   }
 
+  private handleSelectAreas(request: { newAreas?: number[] }): {
+    status: number;
+    statusText: string;
+  } {
+    const requestedAreas = Array.isArray(request.newAreas) ? request.newAreas : [];
+
+    for (const areaId of requestedAreas) {
+      if (!this.areaIdToRoomId.has(areaId)) {
+        return {
+          status: SELECT_AREAS_STATUS.UNSUPPORTED_AREA,
+          statusText: `Unsupported area ID: ${areaId}`,
+        };
+      }
+    }
+
+    this.selectedAreas = [...new Set(requestedAreas)];
+    this.log.info(
+      `[Matter/${this.displayName}] Selected areas updated: [${this.selectedAreas.join(', ')}]`,
+    );
+
+    if (this.matterApi?.updateAccessoryState) {
+      this.matterApi
+        .updateAccessoryState(this.UUID, 'serviceArea', {
+          selectedAreas: this.selectedAreas,
+        })
+        .catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error);
+          this.log.debug(`[Matter/${this.displayName}] ServiceArea push error: ${message}`);
+        });
+    }
+
+    return {
+      status: SELECT_AREAS_STATUS.SUCCESS,
+      statusText: '',
+    };
+  }
+
+  private async startCleaningForSelectedAreas(): Promise<void> {
+    if (
+      this.selectedAreas.length > 0 &&
+      this.selectedAreas.length < this.supportedAreas.length
+    ) {
+      const targetAreaId = this.selectedAreas[0];
+      const roomId = this.areaIdToRoomId.get(targetAreaId);
+      if (roomId) {
+        await this.controller.startRoomCleaning(roomId);
+        return;
+      }
+    }
+
+    await this.controller.startCleaning();
+  }
+
   private async handleChangeRunMode(request: { newMode?: number }): Promise<void> {
     if (request.newMode === RVC_RUN_MODE.CLEANING) {
-      await this.controller.startCleaning();
+      await this.startCleaningForSelectedAreas();
     } else if (request.newMode === RVC_RUN_MODE.IDLE) {
       await this.controller.stopCleaning();
     }
