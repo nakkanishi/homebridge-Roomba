@@ -137,7 +137,8 @@ export class RoombaMatterAccessory {
       rvcCleanMode: {
         supportedModes: [
           { label: 'Vacuum', mode: 0, modeTags: [{ value: 16385 }] },
-          { label: 'Vacuum & Mop', mode: 1, modeTags: [{ value: 16385 }, { value: 16386 }] },
+          { label: 'Mop', mode: 1, modeTags: [{ value: 16386 }] },
+          { label: 'Vacuum & Mop', mode: 2, modeTags: [{ value: 16385 }, { value: 16386 }] },
         ],
         currentMode: 0,
       },
@@ -162,8 +163,8 @@ export class RoombaMatterAccessory {
         },
       },
       rvcCleanMode: {
-        changeToMode: async () => {
-          // Mode switch acknowledged
+        changeToMode: async (request: { newMode?: number }) => {
+          this.handleChangeCleanMode(request);
         },
       },
       rvcOperationalState: {
@@ -283,6 +284,22 @@ export class RoombaMatterAccessory {
       await this.startCleaningForSelectedAreas();
     } else if (request.newMode === RVC_RUN_MODE.IDLE) {
       await this.controller.stopCleaning();
+    }
+  }
+
+  private handleChangeCleanMode(request: { newMode?: number }): void {
+    const newMode = request.newMode;
+    if (newMode !== 0 && newMode !== 1 && newMode !== 2) {
+      return;
+    }
+
+    if (this.matterApi?.updateAccessoryState) {
+      this.matterApi
+        .updateAccessoryState(this.UUID, 'rvcCleanMode', { currentMode: newMode })
+        .catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error);
+          this.log.debug(`[Matter/${this.displayName}] Clean mode push error: ${message}`);
+        });
     }
   }
 
