@@ -8,6 +8,8 @@ import type {
   Service,
 } from 'homebridge';
 
+import { RoombaMatterAccessory } from './matterAccessory.js';
+import { RoombaController } from './roombaController.js';
 import { RoombaAccessory } from './platformAccessory.js';
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js';
 import {
@@ -214,6 +216,76 @@ export class RoombaPlatform implements DynamicPlatformPlugin {
       return;
     }
 
+    const enableMatter = this.config.enableMatter === true;
+    const matterApi = (
+      this.api as unknown as {
+        matter?: {
+          registerPlatformAccessories?: (
+            pluginName: string,
+            platformName: string,
+            accessories: Record<string, unknown>[],
+          ) => Promise<void>;
+        };
+      }
+    ).matter;
+
+    if (enableMatter && matterApi?.registerPlatformAccessories) {
+      const matterAccessoriesToRegister: Record<string, unknown>[] = [];
+      const matterInstances: RoombaMatterAccessory[] = [];
+
+      for (const robot of session.robots) {
+        const accessoryName = robot.name;
+        this.log.info(`Roomba discovered for Matter: "${accessoryName}" (${robot.sku})`);
+
+        const controller = new RoombaController(
+          this.log,
+          this.config,
+          robot.blid,
+        );
+
+        const matterAccessory = new RoombaMatterAccessory(
+          this.api,
+          this.log,
+          controller,
+          robot.blid,
+          accessoryName,
+          robot.sku,
+        );
+
+        matterAccessoriesToRegister.push(matterAccessory.toAccessory());
+        matterInstances.push(matterAccessory);
+
+        await controller.connect();
+      }
+
+      if (matterAccessoriesToRegister.length > 0) {
+        await matterApi.registerPlatformAccessories(
+          PLUGIN_NAME,
+          PLATFORM_NAME,
+          matterAccessoriesToRegister,
+        );
+        this.log.info(
+          `Registered ${matterAccessoriesToRegister.length} Roomba Matter accessory(ies).`,
+        );
+
+        for (const instance of matterInstances) {
+          instance.start();
+        }
+      }
+
+      if (this.accessories.size > 0) {
+        const staleHapAccessories = Array.from(this.accessories.values());
+        this.api.unregisterPlatformAccessories(
+          PLUGIN_NAME,
+          PLATFORM_NAME,
+          staleHapAccessories,
+        );
+        this.accessories.clear();
+      }
+
+      return;
+    }
+
     for (const robot of session.robots) {
 
       const isLittleBob =
@@ -279,8 +351,7 @@ export class RoombaPlatform implements DynamicPlatformPlugin {
 
         this.accessories.set(uuid, accessory);
       }
-      // Keep the HomeKit accessory name synchronized
-      // with the robot's current name.
+
       const informationService =
         accessory.getService(
           this.Service.AccessoryInformation,
